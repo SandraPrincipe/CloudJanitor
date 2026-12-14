@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CloudJanitor — CS446 Resource &amp; Cost Monitor</title>
+    <style>
+        :root {
+            --bg: #0b1020;
+            --panel: #131b31;
+            --panel-2: #192440;
+            --text: #e6ecf8;
+            --muted: #98a6c4;
+            --accent: #4da3ff;
+            --accent-2: #22c55e;
+            --warn: #f59e0b;
+            --danger: #ef4444;
+            --border: #263459;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            line-height: 1.45;
+        }
+
+        .container {
+            max-width: 1180px;
+            margin: 0 auto;
+            padding: 24px 18px 48px;
+        }
+
+        header {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 20px;
+        }
+
+        h1 {
+            margin: 0;
+            font-size: 1.5rem;
+        }
+
+        .subtitle {
+            color: var(--muted);
+            font-size: 0.9rem;
+            margin-top: 4px;
+        }
+
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            align-items: center;
+        }
+
+        button {
+            background: var(--panel-2);
+            color: var(--text);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 9px 14px;
+            font-size: 0.9rem;
+            cursor: pointer;
+        }
+
+        button:hover {
+            border-color: var(--accent);
+        }
+
+        button.danger {
+            background: rgba(239, 68, 68, 0.16);
+            border-color: var(--danger);
+            color: #fecaca;
+        }
+
+        .status-bar {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            gap: 10px;
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 12px 16px;
+            margin-bottom: 18px;
+            font-size: 0.9rem;
+            color: var(--muted);
+        }
+
+        .summary-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 12px;
+            margin-bottom: 22px;
+        }
+
+        .card {
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 14px 16px;
+        }
+
+        .card .label {
+            font-size: 0.8rem;
+            color: var(--muted);
+        }
+
+        .card .value {
+            font-size: 1.35rem;
+            font-weight: 700;
+            margin-top: 4px;
+        }
+
+        section {
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 16px;
+            margin-bottom: 20px;
+        }
+
+        h2 {
+            margin: 0 0 12px;
+            font-size: 1.1rem;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.9rem;
+        }
+
+        th,
+        td {
+            text-align: left;
+            padding: 10px 8px;
+            border-bottom: 1px solid var(--border);
+            vertical-align: top;
+        }
+
+        th {
+            color: var(--muted);
+            font-weight: 600;
+        }
+
+        .line-stack div {
+            margin-bottom: 2px;
+        }
+
+        .line-stack div:last-child {
+            margin-bottom: 0;
+        }
+
+        .badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            background: var(--panel-2);
+            border: 1px solid var(--border);
+        }
+
+        .badge.keep {
+            color: #86efac;
+            border-color: rgba(34, 197, 94, 0.4);
+        }
+
+        .badge.flagged {
+            color: #fca5a5;
+            background: rgba(239, 68, 68, 0.16);
+            border-color: rgba(239, 68, 68, 0.45);
+        }
+
+        .log-box {
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 0.82rem;
+            color: var(--muted);
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 10px 12px;
+            max-height: 150px;
+            overflow-y: auto;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <header>
+            <div>
+                <h1>CloudJanitor Dashboard</h1>
+                <div class="subtitle">Region: us-east-1 • Automated + On-Demand EC2 &amp; EBS Monitor</div>
+            </div>
+            <div class="controls">
+                <label style="font-size: 0.88rem; color: var(--muted);">
+                    <input type="checkbox" id="autoRefreshToggle" checked />
+                    Auto-refresh (30s)
+                </label>
+                <button class="danger" id="terminateBtn" type="button">Terminate Flagged</button>
+            </div>
+        </header>
+
+        <div class="status-bar">
+            <div id="lastScanText">Last scan: — • Protected: 0</div>
+            <div id="triggerText">Trigger: — • Dry Run: —</div>
+        </div>
+
+        <div class="summary-grid">
+            <div class="card">
+                <div class="label">Flagged Resources</div>
+                <div class="value" id="flaggedCount">0</div>
+            </div>
+            <div class="card">
+                <div class="label">Protected (CloudJanitor=keep)</div>
+                <div class="value" id="protectedCount">0</div>
+            </div>
+            <div class="card">
+                <div class="label">Hourly Burn</div>
+                <div class="value" id="hourlyBurn">$0.0000</div>
+            </div>
+            <div class="card">
+                <div class="label">Est. Monthly Waste</div>
+                <div class="value" id="monthlyCost">$0.00</div>
+            </div>
+        </div>
+
+        <section>
+            <h2>Discovered Resources</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Resource</th>
+                        <th>Service / Spec</th>
+                        <th>State</th>
+                        <th>Run Time</th>
+                        <th>Est. Monthly</th>
+                        <th>Guardrail</th>
+                    </tr>
+                </thead>
+                <tbody id="resourcesBody">
+                    <tr>
+                        <td colspan="6" style="color: var(--muted);">Loading resources...</td>
+                    </tr>
+                </tbody>
+            </table>
+        </section>
+
+        <section>
+            <h2>Termination History</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Time</th>
+                        <th>Run Time</th>
+                        <th>Terminated Name</th>
+                        <th>ID</th>
+                    </tr>
+                </thead>
+                <tbody id="historyBody">
+                    <tr>
+                        <td colspan="4" style="color: var(--muted);">Loading termination history...</td>
+                    </tr>
+                </tbody>
+            </table>
+        </section>
+
+        <section>
+            <h2>Activity Log</h2>
+            <div class="log-box" id="activityLog">Initializing CloudJanitor UI...</div>
+        </section>
+    </div>
+
+    <script>
+        const API_BASE = "https://cb0f51l6a9.execute-api.us-east-1.amazonaws.com";
+        const AUTO_REFRESH_MS = 30000;
+        const HOURS_PER_MONTH = 730;
+
+        let isBusy = false;
+        let refreshTimer = null;
+
+        function logActivity(message) {
+            const box = document.getElementById("activityLog");
+            const now = new Date().toLocaleTimeString();
+            box.innerHTML = `<div>[${now}] ${escapeHtml(message)}</div>` + box.innerHTML;
+        }
+
+        function escapeHtml(val) {
+            return String(val ?? "")
+                .replaceAll("&", "&amp;")
+                .replaceAll("<", "&lt;")
+                .replaceAll(">", "&gt;")
+                .replaceAll('"', "&quot;");
+        }
+
+        function formatHoursValue(raw) {
+            if (raw === null || raw === undefined || raw === "") return "N/A";
+            const str = String(raw).trim();
+            if (str.endsWith("hrs") || str.includes("unattached") || str === "N/A") {
+                return str;
+            }
+            const num = Number(str);
+            if (!Number.isNaN(num)) {
+                return `${num.toFixed(1)} hrs`;
+            }
+            return str;
+        }
+
+        function formatGuardrailLabel(r) {
+            if (r && (r.protected === true || String(r.guardrail || "").toLowerCase() === "protected")) {
+                return "protected";
+            }
+            return "flagged";
+        }
+
+        function normalizeTerminatedEntries(item) {
+            if (Array.isArray(item.terminated_details) && item.terminated_details.length > 0) {
+                return item.terminated_details.map((entry) => ({
+                    id: entry.id || "Unknown ID",
+                    name: entry.name || entry.id || "Unnamed Resource",
+                    runtime: formatHoursValue(entry.hours_running),
+                }));
+            }
+
+            const ids = Array.isArray(item.terminated) ? item.terminated : [];
+            return ids.map((id) => ({
+                id: String(id),
+                name: String(id),
+                runtime: "N/A",
+            }));
+        }
+
+        function renderScanData(data) {
+            const summary = data.summary || {};
+            const resources = Array.isArray(data.resources) ? data.resources : [];
+            const ts = data.timestamp || data.scanned_at || new Date().toISOString();
+            const formattedTime = new Date(ts).toLocaleTimeString();
+
+            const flaggedRows = resources.filter((r) => formatGuardrailLabel(r) === "flagged");
+            const protectedRows = resources.filter((r) => formatGuardrailLabel(r) === "protected");
+
+            const computedMonthly = flaggedRows.reduce(
+                (acc, r) => acc + Number(r.monthly_est ?? r.monthly_cost ?? 0),
+                0
+            );
+            const computedHourly = flaggedRows.reduce((acc, r) => {
+                const rawHourly = Number(r.hourly_rate ?? r.hourly_cost ?? NaN);
+                if (!Number.isNaN(rawHourly) && rawHourly > 0) return acc + rawHourly;
+                const monthlyVal = Number(r.monthly_est ?? r.monthly_cost ?? 0);
+                return acc + (monthlyVal > 0 ? monthlyVal / HOURS_PER_MONTH : 0);
+            }, 0);
+
+            const flaggedCount = Number(summary.flagged_count ?? 0) > 0
+                ? Number(summary.flagged_count)
+                : flaggedRows.length;
+            const protectedCount = Number(summary.protected_count ?? 0) > 0
+                ? Number(summary.protected_count)
+                : protectedRows.length;
+            const hourlyBurn = Number(summary.hourly_burn ?? 0) > 0
+                ? Number(summary.hourly_burn)
+                : computedHourly;
+            const monthlyCost = Number(summary.monthly_cost ?? 0) > 0
+                ? Number(summary.monthly_cost)
+                : computedMonthly;
+
+            document.getElementById("lastScanText").textContent =
+                `Last scan: ${formattedTime} • Protected: ${protectedCount}`;
+            document.getElementById("triggerText").textContent =
+                `Trigger: ${data.trigger || "http"} • Dry Run: ${String(Boolean(data.dry_run))}`;
+
+            document.getElementById("flaggedCount").textContent = flaggedCount;
+            document.getElementById("protectedCount").textContent = protectedCount;
+            document.getElementById("hourlyBurn").textContent = `$${hourlyBurn.toFixed(4)}`;
+            document.getElementById("monthlyCost").textContent = `$${monthlyCost.toFixed(2)}`;
+
+            const tbody = document.getElementById("resourcesBody");
+            if (!resources.length) {
+                tbody.innerHTML = `<tr><td colspan="6" style="color: var(--muted);">No active EC2 instances or unattached EBS volumes found.</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = resources.map((r) => {
+                const guardrailLabel = formatGuardrailLabel(r);
+                const badgeClass = guardrailLabel === "protected" ? "badge keep" : "badge flagged";
+                return `
+          <tr>
+            <td>
+              <div class="line-stack">
+                <div><strong>${escapeHtml(r.name)}</strong></div>
+                <div style="color: var(--muted); font-size: 0.8rem;">${escapeHtml(r.id)}</div>
+              </div>
+            </td>
+            <td>${escapeHtml(r.service)} • ${escapeHtml(r.spec)}</td>
+            <td>${escapeHtml(r.state)}</td>
+            <td>${escapeHtml(formatHoursValue(r.hours_running ?? r.uptime))}</td>
+            <td>$${Number(r.monthly_est ?? r.monthly_cost ?? 0).toFixed(2)}</td>
+            <td><span class="${badgeClass}">${escapeHtml(guardrailLabel)}</span></td>
+          </tr>
+        `;
+            }).join("");
+        }
+
+        function renderHistoryData(historyList) {
+            const tbody = document.getElementById("historyBody");
+            const items = Array.isArray(historyList) ? historyList : [];
+
+            if (!items.length) {
+                tbody.innerHTML = `<tr><td colspan="4" style="color: var(--muted);">No termination records yet.</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = items.map((item) => {
+                const when = item.timestamp || item.scanned_at;
+                const timeLabel = when ? new Date(when).toLocaleString() : "—";
+                const entries = normalizeTerminatedEntries(item);
+
+                if (!entries.length) {
+                    return `
+            <tr>
+              <td>${escapeHtml(timeLabel)}</td>
+              <td>—</td>
+              <td style="color: var(--muted);">Dry-run / no resources terminated</td>
+              <td>—</td>
+            </tr>
+          `;
+                }
+
+                const runtimesHtml = entries.map((e) => `<div>${escapeHtml(e.runtime)}</div>`).join("");
+                const namesHtml = entries.map((e) => `<div>${escapeHtml(e.name)}</div>`).join("");
+                const idsHtml = entries.map((e) => `<div>${escapeHtml(e.id)}</div>`).join("");
+
+                return `
+          <tr>
+            <td>${escapeHtml(timeLabel)}</td>
+            <td><div class="line-stack">${runtimesHtml}</div></td>
+            <td><div class="line-stack">${namesHtml}</div></td>
+            <td><div class="line-stack">${idsHtml}</div></td>
+          </tr>
+        `;
+            }).join("");
+        }
+
+        async function fetchScan({ silent = false } = {}) {
+            const res = await fetch(`${API_BASE}/api/scan`, { cache: "no-store" });
+            if (!res.ok) throw new Error(`Scan request failed (${res.status})`);
+            const data = await res.json();
+            renderScanData(data);
+            if (!silent) {
+                logActivity(`Scan complete (${data.resources?.length ?? 0} resources).`);
+            }
+        }
+
+        async function fetchHistory({ silent = false } = {}) {
+            const res = await fetch(`${API_BASE}/api/history`, { cache: "no-store" });
+            if (!res.ok) throw new Error(`History request failed (${res.status})`);
+            const data = await res.json();
+            renderHistoryData(data.history || []);
+            if (!silent) {
+                logActivity(`Loaded ${data.count ?? (data.history?.length || 0)} history record(s).`);
+            }
+        }
+
+        async function refreshAll({ silent = false } = {}) {
+            if (isBusy) return;
+            isBusy = true;
+            try {
+                await Promise.all([fetchScan({ silent }), fetchHistory({ silent })]);
+            } catch (err) {
+                logActivity(`Refresh error: ${err.message}`);
+            } finally {
+                isBusy = false;
+            }
+        }
+
+        async function triggerTerminate() {
+            if (isBusy) return;
+            isBusy = true;
+            try {
+                logActivity("Sending terminate request...");
+                const res = await fetch(`${API_BASE}/api/terminate`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({}),
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || `Terminate failed (${res.status})`);
+                renderScanData(data);
+                await fetchHistory({ silent: true });
+                logActivity(`Terminate action finished (count: ${data.terminated_count ?? 0}, dry_run: ${data.dry_run}).`);
+            } catch (err) {
+                logActivity(`Terminate error: ${err.message}`);
+            } finally {
+                isBusy = false;
+            }
+        }
+
+        function startAutoRefresh() {
+            stopAutoRefresh();
+            refreshTimer = setInterval(() => {
+                if (!document.hidden && document.getElementById("autoRefreshToggle").checked) {
+                    refreshAll({ silent: true });
+                }
+            }, AUTO_REFRESH_MS);
+        }
+
+        function stopAutoRefresh() {
+            if (refreshTimer) {
+                clearInterval(refreshTimer);
+                refreshTimer = null;
+            }
+        }
+
+        document.getElementById("terminateBtn").addEventListener("click", triggerTerminate);
+        document.getElementById("autoRefreshToggle").addEventListener("change", (e) => {
+            if (e.target.checked) {
+                logActivity("Auto-refresh enabled (every 30s).");
+                startAutoRefresh();
+            } else {
+                logActivity("Auto-refresh paused.");
+                stopAutoRefresh();
+            }
+        });
+
+        document.addEventListener("visibilitychange", () => {
+            if (!document.hidden && document.getElementById("autoRefreshToggle").checked) {
+                refreshAll({ silent: true });
+            }
+        });
+
+        refreshAll({ silent: false });
+        startAutoRefresh();
+    </script>
+</body>
+</html>
